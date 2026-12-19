@@ -1,0 +1,58 @@
+<!doctype html><meta charset="utf-8"><body><script>
+/* Página interna do "vídeo por código" (radar/codigo.py): desenha cada cena quadro por quadro e envia para o FFmpeg. */
+const BASE = location.pathname, cenas = {};
+const enviar = async (rota, corpo) => { const r = await fetch(BASE + rota, { method: "POST", body: corpo }); if (!r.ok) throw Error(await r.text()); };
+let FALHOU = false;
+const falha = m => { if (!FALHOU) { FALHOU = true; fetch(BASE + "erro", { method: "POST", body: String(m).slice(0, 1500) }); } };
+addEventListener("error", e => falha(e.message + (e.lineno ? " (linha " + e.lineno + ")" : "")));
+addEventListener("unhandledrejection", e => falha(e.reason && e.reason.stack || e.reason));
+
+/* ---------- ajudas para as cenas ---------- */
+const limitar = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const suave = x => { x = limitar(x); return x * x * (3 - 2 * x); };
+const pulo = x => { x = limitar(x); const c = 1.70158; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+const entre = (t, t0, t1, a = 0, b = 1, curva = suave) => a + (b - a) * curva((t - t0) / Math.max(1e-6, t1 - t0));
+const sorteio = semente => { let s = semente >>> 0 || 1; return () => { s = (s + 0x6D2B79F5) >>> 0; let x = Math.imul(s ^ s >>> 15, 1 | s); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; }; };
+function texto(ctx, s, x, y, { tam = 80, cor = "#fff", peso = 800, fonte = "'Segoe UI', Arial, sans-serif", largura = 900, alinhar = "center", contorno = 0, corContorno = "#000", linha = 1.15 } = {}) {
+  ctx.save(); ctx.font = `${peso} ${tam}px ${fonte}`; ctx.textAlign = alinhar; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+  const linhas = []; let at = "";
+  for (const p of String(s).split(/\s+/)) { const n = at ? at + " " + p : p; if (at && ctx.measureText(n).width > largura) { linhas.push(at); at = p; } else at = n; }
+  linhas.push(at);
+  linhas.forEach((l, i) => {
+    const yy = y + (i - (linhas.length - 1) / 2) * tam * linha;
+    if (contorno) { ctx.lineWidth = contorno * 2; ctx.strokeStyle = corContorno; ctx.strokeText(l, x, yy); }
+    ctx.fillStyle = cor; ctx.fillText(l, x, yy);
+  });
+  ctx.restore(); return linhas.length * tam * linha;
+}
+const IMGS = {}, imagem = nome => IMGS[nome];
+async function carregarImagens(nomes) { for (const n of nomes) { const i = new Image(); i.src = BASE + "midia/" + encodeURIComponent(n); try { await i.decode(); } catch { throw Error("Não achei a imagem " + n + " na pasta imagens do projeto."); } IMGS[n] = i; } }
+Math.random = sorteio(7);
+</script><script src="cenas.js"></script><script>
+(async () => {
+  if (FALHOU) return;
+  const cfg = await (await fetch(BASE + "cfg")).json(), cv = document.createElement("canvas"), ctx = cv.getContext("2d", { willReadFrequently: true });
+  cv.width = cfg.W; cv.height = cfg.H;
+  if (typeof imagens !== "undefined") await carregarImagens(imagens);
+  const jpg = (c, q) => new Promise(r => c.toBlob(r, "image/jpeg", q));
+  const desenhar = (c, t) => { ctx.reset(); cenas[c.n]({ ctx, t, p: t / c.dur, dur: c.dur, W: cfg.W, H: cfg.H, n: c.n, fala: c.fala, tela: c.tela }); };
+  for (const c of cfg.cenas) {
+    if (typeof cenas[c.n] !== "function") throw Error("Falta a função cenas[" + c.n + "].");
+    try {
+      if (cfg.previa) {                                   // três momentos da cena, lado a lado, para a IA conferir
+        const k = cfg.W > cfg.H ? .3 : .37, w = Math.round(cfg.W * k), h = Math.round(cfg.H * k), f = document.createElement("canvas"), fx = f.getContext("2d");
+        f.width = w * 3 + 20; f.height = h; fx.fillStyle = "#888"; fx.fillRect(0, 0, f.width, h);
+        for (let i = 0; i < 3; i++) { desenhar(c, c.dur * [.12, .5, .92][i]); fx.drawImage(cv, i * (w + 10), 0, w, h); }
+        await enviar("previa?n=" + c.n, await jpg(f, .85));
+      } else {
+        await enviar("inicio?n=" + c.n, "");
+        const total = Math.ceil(c.dur * cfg.fps) + 3;
+        let fila = null;                                  // envia um quadro enquanto desenha o próximo, sempre na ordem
+        for (let i = 0; i < total; i++) { desenhar(c, Math.min(i / cfg.fps, c.dur)); const q = await jpg(cv, .93); await fila; fila = enviar("quadro", q); }
+        await fila; await enviar("fim", "");
+      }
+    } catch (e) { throw Error("Cena " + c.n + ": " + (e.stack || e)); }
+  }
+  await enviar("pronto", "");
+})().catch(e => falha(e.stack || e));
+</script>
