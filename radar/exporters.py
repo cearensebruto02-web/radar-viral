@@ -56,6 +56,8 @@ def to_csv(search_id, include_rejected=False):
         s = str(x if x is not None else "")
         if isinstance(x, float):
             s = s.replace(".", ",")
+        elif isinstance(x, str) and s.lstrip().startswith(("=", "+", "-", "@")):
+            s = "'" + s  # título que o Excel leria como fórmula
         return '"' + s.replace('"', '""') + '"'
     buf.write(";".join(cell(h) for h in HEAD) + "\r\n")
     for row in rows_for(search_id, include_rejected):
