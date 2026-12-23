@@ -111,18 +111,28 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return {}
 
-    def _same_origin(self):
-        origin = self.headers.get("Origin")
-        if not origin:
+    def _allowed(self, api):
+        """Só a própria página do Radar conversa com o servidor. Sem isto, um site aberto no navegador poderia ler as
+        pesquisas (apontando o endereço dele para este computador) ou gastar a cota do YouTube."""
+        port = self.server.server_address[1]
+        hosts = {f"localhost:{port}", f"127.0.0.1:{port}"} | ({"localhost", "127.0.0.1"} if port == 80 else set())
+        if (self.headers.get("Host") or "").strip().lower() not in hosts:
+            return False
+        if not api:
             return True
-        host = urllib.parse.urlparse(origin).hostname
-        return host in ("127.0.0.1", "localhost")
+        origin = self.headers.get("Origin")
+        if origin and origin.lower() not in {"http://" + h for h in hosts}:
+            return False
+        # O navegador informa quem fez o pedido. "none" = a pessoa digitou o endereço. Programas locais não mandam isto.
+        return self.headers.get("Sec-Fetch-Site", "none") in ("same-origin", "none")
 
     # ---------- GET ----------
     def do_GET(self):
         try:
             u = urllib.parse.urlparse(self.path)
             p, qs = u.path, urllib.parse.parse_qs(u.query)
+            if not self._allowed(p.startswith("/api/")):
+                return self.send_json({"erro": "origem não permitida"}, 403)
             if not p.startswith("/api/"):
                 return self.static(p)
             parts = p.strip("/").split("/")[1:]
@@ -197,7 +207,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- POST ----------
     def do_POST(self):
-        if not self._same_origin():
+        if not self._allowed(True):
             return self.send_json({"erro": "origem não permitida"}, 403)
         try:
             p = urllib.parse.urlparse(self.path).path
